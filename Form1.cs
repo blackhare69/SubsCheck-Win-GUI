@@ -202,7 +202,7 @@ namespace subs_check.win.gui
                     return; // 静默返回，不显示错误
                 }
 
-                var result = await 获取版本号("https://api.github.com/repos/cmliu/SubsCheck-Win-GUI/releases/latest");
+                var result = await 获取版本号("https://api.github.com/repos/blackhare69/SubsCheck-Win-GUI/releases/latest");
                 if (result.Item1 != "未知版本") 
                 {
                     string latestVersion = result.Item1;
@@ -832,7 +832,15 @@ namespace subs_check.win.gui
             if (downloading == 0) button1.Enabled = true;
         }
 
-        private async Task DownloadSubsCheckEXE()
+        private static string GetWindowsCoreAssetName(bool is64BitOperatingSystem, string architecture)
+        {
+            if (!is64BitOperatingSystem) return "subs-check_Windows_i386.zip";
+            return string.Equals(architecture, "ARM64", StringComparison.OrdinalIgnoreCase)
+                ? "subs-check_Windows_aarch64.zip"
+                : "subs-check_Windows_x86_64.zip";
+        }
+
+        private async Task<bool> DownloadSubsCheckEXE()
         {
             button1.Enabled = false;
             downloading = 1;
@@ -846,7 +854,7 @@ namespace subs_check.win.gui
                     Log("网络连接不可用，无法下载核心文件。", true);
                     MessageBox.Show("缺少 subs-check.exe 核心文件。\n\n您可以前往 https://github.com/beck-8/subs-check/releases 自行下载！",
                         "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
+                    return false;
                 }
 
                 var result = await 获取版本号("https://api.github.com/repos/beck-8/subs-check/releases/latest", true);
@@ -867,14 +875,21 @@ namespace subs_check.win.gui
                             string latestVersion = result.Item1;
                             JArray assets = result.Item2;
                             Log($"subs-check.exe 最新版本为: {latestVersion} ");
-                            // 查找Windows i386版本的资源
+                            // 按操作系统架构选择发行包，而不是 GUI 进程的位数。
+                            string architecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")
+                                ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
+                            string assetName = GetWindowsCoreAssetName(Environment.Is64BitOperatingSystem, architecture);
                             string downloadUrl = null;
+                            long expectedSize = 0;
+                            string expectedDigest = null;
 
-                            foreach (var asset in assets)
+                            foreach (var asset in assets ?? new JArray())
                             {
-                                if (asset["name"].ToString() == "subs-check_Windows_i386.zip")
+                                if ((string)asset["name"] == assetName)
                                 {
-                                    downloadUrl = asset["browser_download_url"].ToString();
+                                    downloadUrl = (string)asset["browser_download_url"];
+                                    expectedSize = (long?)asset["size"] ?? 0;
+                                    expectedDigest = (string)asset["digest"];
                                     break;
                                 }
                             }
@@ -907,7 +922,7 @@ namespace subs_check.win.gui
                                 // 创建下载请求 - 优化的多级尝试下载逻辑
                                 Log("开始下载文件...");
                                 bool downloadSuccess = false;
-                                string zipFilePath = Path.Combine(executablePath, "subs-check_Windows_i386.zip");
+                                string zipFilePath = Path.Combine(executablePath, assetName);
                                 string failureReason = "";
 
                                 // 如果文件已存在，先删除
@@ -982,89 +997,61 @@ namespace subs_check.win.gui
                                     }
                                 }
 
-                                if (downloadSuccess)
+                                if (!downloadSuccess)
                                 {
-                                    Log("下载完成，正在解压文件...");
-
-                                    // 解压文件的代码保持不变
-                                    using (System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(zipFilePath))
-                                    {
-                                        // 查找subs-check.exe
-                                        System.IO.Compression.ZipArchiveEntry exeEntry = archive.Entries.FirstOrDefault(
-                                            entry => entry.Name.Equals("subs-check.exe", StringComparison.OrdinalIgnoreCase));
-
-                                        if (exeEntry != null)
-                                        {
-                                            string exeFilePath = Path.Combine(executablePath, "subs-check.exe");
-
-                                            // 如果文件已存在，先删除
-                                            if (File.Exists(exeFilePath))
-                                            {
-                                                File.Delete(exeFilePath);
-                                            }
-
-                                            // 解压文件
-                                            exeEntry.ExtractToFile(exeFilePath);
-                                            当前subsCheck版本号 = latestVersion;
-                                            Log($"subs-check.exe {当前subsCheck版本号} 已就绪！");
-
-                                            await SaveConfig(false);
-
-                                            // 删除下载的zip文件
-                                            //File.Delete(zipFilePath);
-                                        }
-                                        else
-                                        {
-                                            Log("无法在压缩包中找到 subs-check.exe 文件。", true);
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    // 所有尝试都失败
                                     Log($"所有下载尝试均失败，最后错误: {failureReason}", true);
-                                    MessageBox.Show($"下载 subs-check.exe 失败，请检查网络连接后重试。\n\n可尝试更换 Github Proxy 后，点击「检查更新」>「更新内核」。\n或前往 https://github.com/beck-8/subs-check/releases 自行下载！",
-                                        "下载失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                                     progressBar1.Value = 0;
+                                    return false;
                                 }
 
-                                // 解压文件
-                                using (System.IO.Compression.ZipArchive archive = System.IO.Compression.ZipFile.OpenRead(zipFilePath))
+                                Log("下载完成，正在校验并解压文件...");
+                                if (expectedSize > 0 && new FileInfo(zipFilePath).Length != expectedSize)
+                                    throw new InvalidDataException("下载文件大小与发行包不一致。");
+
+                                if (!string.IsNullOrEmpty(expectedDigest) &&
+                                    expectedDigest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    // 查找subs-check.exe
-                                    System.IO.Compression.ZipArchiveEntry exeEntry = archive.Entries.FirstOrDefault(
-                                        entry => entry.Name.Equals("subs-check.exe", StringComparison.OrdinalIgnoreCase));
-
-                                    if (exeEntry != null)
+                                    using (var sha256 = System.Security.Cryptography.SHA256.Create())
+                                    using (var stream = File.OpenRead(zipFilePath))
                                     {
-                                        string exeFilePath = Path.Combine(executablePath, "subs-check.exe");
-
-                                        // 如果文件已存在，先删除
-                                        if (File.Exists(exeFilePath))
-                                        {
-                                            File.Delete(exeFilePath);
-                                        }
-
-                                        // 解压文件
-                                        exeEntry.ExtractToFile(exeFilePath);
-                                        当前subsCheck版本号 = latestVersion;
-                                        Log($"subs-check.exe {当前subsCheck版本号} 已就绪！");
-
-                                        await SaveConfig(false);
-                                        // 这里保留原有行为，不修改button1.Enabled
-
-                                        // 删除下载的zip文件
-                                        //File.Delete(zipFilePath);
+                                        string actual = BitConverter.ToString(sha256.ComputeHash(stream)).Replace("-", "");
+                                        if (!string.Equals(actual, expectedDigest.Substring(7), StringComparison.OrdinalIgnoreCase))
+                                            throw new InvalidDataException("发行包 SHA-256 校验失败。");
                                     }
+                                }
+
+                                string exeFilePath = Path.Combine(executablePath, "subs-check.exe");
+                                string stagedPath = exeFilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                                try
+                                {
+                                    using (var archive = ZipFile.OpenRead(zipFilePath))
+                                    {
+                                        var exeEntry = archive.Entries.SingleOrDefault(
+                                            entry => entry.Name.Equals("subs-check.exe", StringComparison.OrdinalIgnoreCase));
+                                        if (exeEntry == null || exeEntry.Length == 0)
+                                            throw new InvalidDataException("发行包中没有有效的 subs-check.exe。");
+                                        exeEntry.ExtractToFile(stagedPath);
+                                    }
+
+                                    // 下载和解压成功后才替换旧内核。
+                                    if (File.Exists(exeFilePath))
+                                        File.Replace(stagedPath, exeFilePath, null);
                                     else
-                                    {
-                                        Log("无法在压缩包中找到 subs-check.exe 文件。", true);
-                                    }
+                                        File.Move(stagedPath, exeFilePath);
+
+                                    当前subsCheck版本号 = latestVersion;
+                                    await SaveConfig(false);
+                                    Log($"subs-check.exe {当前subsCheck版本号} 已就绪！");
+                                    return true;
+                                }
+                                finally
+                                {
+                                    if (File.Exists(stagedPath)) File.Delete(stagedPath);
                                 }
                             }
                             else
                             {
-                                Log("无法找到适用于 Windows i386 的下载链接。", true);
+                                Log($"无法找到适用于当前 Windows 架构的发行包：{assetName}", true);
                                 MessageBox.Show("未能找到适用的 subs-check.exe 下载链接。\n\n可尝试更换 Github Proxy 后，点击「检查更新」>「更新内核」。\n或前往 https://github.com/beck-8/subs-check/releases 自行下载！",
                                     "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                             }
@@ -1084,8 +1071,12 @@ namespace subs_check.win.gui
                 MessageBox.Show($"下载准备过程出错: {ex.Message}", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
 
-            button1.Enabled = true;
-            downloading = 0;
+            finally
+            {
+                button1.Enabled = true;
+                downloading = 0;
+            }
+            return false;
         }
 
         /// <summary>
@@ -1280,7 +1271,7 @@ namespace subs_check.win.gui
                 if (!File.Exists(subsCheckPath))
                 {
                     Log("没有找到 subs-check.exe 文件。", true);
-                    await DownloadSubsCheckEXE(); // 使用异步等待
+                    if (!await DownloadSubsCheckEXE()) return;
                 }
 
                 // 创建进程启动信息
@@ -1951,7 +1942,7 @@ namespace subs_check.win.gui
                 // 检查文件是否存在
                 if (File.Exists(subsCheckPath))
                 {
-                    Log($"发现 subs-check.exe，正在删除...");
+                    Log("发现旧内核，将保留至新版本下载并校验成功。");
 
                     try
                     {
@@ -1975,14 +1966,12 @@ namespace subs_check.win.gui
                             }
                         }
 
-                        // 删除文件
-                        File.Delete(subsCheckPath);
-                        Log("成功删除旧版本 subs-check.exe");
+                        // 保留旧内核，直至新版本安装成功。
                     }
                     catch (Exception ex)
                     {
-                        Log($"删除 subs-check.exe 时出错: {ex.Message}", true);
-                        MessageBox.Show($"无法删除现有的 subs-check.exe 文件: {ex.Message}\n\n请手动删除后重试，或者检查文件是否被其他程序占用。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Log($"准备更新 subs-check.exe 时出错: {ex.Message}", true);
+                        MessageBox.Show($"无法准备内核更新: {ex.Message}\n\n请检查文件是否被其他程序占用。", "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         button5.Enabled = true;
                         return;
                     }
@@ -2028,10 +2017,10 @@ namespace subs_check.win.gui
                 }
 
                 // 下载最新版本的 subs-check.exe
-                await DownloadSubsCheckEXE();
-
-                // 完成
-                Log("内核更新完成！");
+                if (await DownloadSubsCheckEXE())
+                    Log("内核更新完成！");
+                else
+                    Log("内核更新未完成，旧内核（如存在）已保留。", true);
             }
             catch (Exception ex)
             {
@@ -2939,15 +2928,12 @@ namespace subs_check.win.gui
         {
             try
             {
-                // 获取文件大小
-                HttpResponseMessage headResponse = await httpClient.SendAsync(new HttpRequestMessage(HttpMethod.Head, url));
-                headResponse.EnsureSuccessStatusCode(); // 确保请求成功
-                long totalBytes = headResponse.Content.Headers.ContentLength ?? 0;
-
+                // 直接使用 GET 响应的长度，避免必须支持 HEAD 请求。
                 // 下载文件
                 using (var response = await httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
                 {
                     response.EnsureSuccessStatusCode(); // 确保请求成功
+                    long totalBytes = response.Content.Headers.ContentLength ?? 0;
 
                     using (var contentStream = await response.Content.ReadAsStreamAsync())
                     using (var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true))

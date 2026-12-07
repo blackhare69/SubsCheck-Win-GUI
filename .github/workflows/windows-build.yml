@@ -1,0 +1,99 @@
+name: Windows GUI build
+
+on:
+  push:
+    branches: [master, 'fix/**']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-gui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+      - name: Restore packages
+        run: nuget restore subs-check.win.gui.sln
+      - name: Build Release
+        run: msbuild subs-check.win.gui.sln /m /p:Configuration=Release
+      - name: Test compiled architecture selection
+        shell: powershell
+        run: |
+          $exe = (Resolve-Path 'bin/Release/subs-check.win.gui.exe').Path
+          $assembly = [Reflection.Assembly]::LoadFrom($exe)
+          $method = $assembly.GetType('subs_check.win.gui.Form1').GetMethod('GetWindowsCoreAssetName', [Reflection.BindingFlags]'NonPublic,Static')
+          if (!$method) { throw 'Architecture selection method missing' }
+          $x64 = $method.Invoke($null, [object[]]@($true, 'AMD64'))
+          $arm64 = $method.Invoke($null, [object[]]@($true, 'ARM64'))
+          $x86 = $method.Invoke($null, [object[]]@($false, 'x86'))
+          if ($x64 -ne 'subs-check_Windows_x86_64.zip' -or $arm64 -ne 'subs-check_Windows_aarch64.zip' -or $x86 -ne 'subs-check_Windows_i386.zip') {
+            throw "Architecture selection failed: $x64, $arm64, $x86"
+          }
+          Write-Host 'Architecture selection: 3/3 passed'
+      - name: Verify actual upstream Windows release
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod 'https://api.github.com/repos/beck-8/subs-check/releases/latest'
+          $asset = $release.assets | Where-Object { $_.name -eq 'subs-check_Windows_x86_64.zip' }
+          $arm64 = $release.assets | Where-Object { $_.name -eq 'subs-check_Windows_aarch64.zip' }
+          if (!$asset -or !$arm64) { throw 'Expected upstream Windows assets not found' }
+          $zip = Join-Path $env:RUNNER_TEMP $asset.name
+          Invoke-WebRequest $asset.browser_download_url -OutFile $zip
+          if ((Get-Item $zip).Length -ne $asset.size) { throw 'File length mismatch' }
+          if ($asset.digest -like 'sha256:*' -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) {
+            throw 'SHA-256 mismatch'
+          }
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            $entries = @($archive.Entries | Where-Object { $_.Name -eq 'subs-check.exe' -and $_.Length -gt 0 })
+            if ($entries.Count -ne 1) { throw 'Expected one nonempty core executable' }
+          } finally {
+            $archive.Dispose()
+          }
+          Write-Host "Verified official release $($release.tag_name): both architectures available, x64 archive size/hash/structure valid"
+      - name: Package GUI
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'bin/Release/subs-check.win.gui.exe')) { throw 'GUI executable missing' }
+          Compress-Archive -Path 'bin/Release/*' -DestinationPath 'SubsCheck_Win_GUI.zip'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubsCheck_Win_GUI
+          path: SubsCheck_Win_GUI.zip
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SubsCheck_Win_GUI
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assemblyInfo = Get-Content 'Properties/AssemblyInfo.cs' -Raw
+          if ($assemblyInfo -notmatch 'AssemblyFileVersion\("([0-9.]+)"\)') { throw 'Version missing' }
+          $tag = 'v' + $Matches[1]
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; not overwriting"
+            exit 0
+          }
+          gh release create $tag SubsCheck_Win_GUI.zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title $tag --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed' }
