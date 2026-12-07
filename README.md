@@ -25,8 +25,13 @@
 
 ![GUI](./gui.png)
 
+## 本 Fork 更新
+
+- v2.0.1.8：适配新版 subs-check Windows x64 / ARM64 发布包，下载后验证大小和可用的 SHA-256，成功后才替换旧核心。
+- [下载本 Fork 的 GUI 最新发行包](https://github.com/blackhare69/SubsCheck-Win-GUI/releases/latest)。关闭旧 GUI，解压后覆盖 GUI 程序和依赖文件，保留原有 `config`、`output` 和核心文件，然后在 GUI 中检查核心更新。
+
 ## 🖥️ 系统要求
-- **操作系统**: Windows 10/11 (32位/64位)
+- **操作系统**: Windows 10/11（64 位 x86_64 / ARM64；上游新版核心已停止支持 32 位系统）
 - **.NET 框架**: .NET Framework 4.7.2 或更高版本
 
 > [!CAUTION]
@@ -47,8 +52,8 @@
 ## 📁 GUI 文件结构
 ```shell
 subs-check.win.gui.exe       # GUI本体
-subs-check.exe               # subs-check x86_32位 内核本体  
-subs-check_Windows_i386.zip  # subs-check x86_32位 内核压缩包  
+subs-check.exe               # subs-check 对应系统架构的内核本体  
+subs-check_Windows_x86_64.zip # x64 内核压缩包（ARM64 使用 aarch64 包）  
 Upgrade.exe                  # 升级程序
 Upgrade.ini                  # 升级配置文件
 config
