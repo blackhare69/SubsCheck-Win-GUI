@@ -202,7 +202,7 @@ namespace subs_check.win.gui
                     return; // 静默返回，不显示错误
                 }
 
-                var result = await 获取版本号("https://api.github.com/repos/cmliu/SubsCheck-Win-GUI/releases/latest");
+                var result = await 获取版本号("https://api.github.com/repos/blackhare69/SubsCheck-Win-GUI/releases/latest");
                 if (result.Item1 != "未知版本") 
                 {
                     string latestVersion = result.Item1;
@@ -832,6 +832,14 @@ namespace subs_check.win.gui
             if (downloading == 0) button1.Enabled = true;
         }
 
+        private static string GetWindowsCoreAssetName(bool is64BitOperatingSystem, string architecture)
+        {
+            if (!is64BitOperatingSystem) return "subs-check_Windows_i386.zip";
+            return string.Equals(architecture, "ARM64", StringComparison.OrdinalIgnoreCase)
+                ? "subs-check_Windows_aarch64.zip"
+                : "subs-check_Windows_x86_64.zip";
+        }
+
         private async Task<bool> DownloadSubsCheckEXE()
         {
             button1.Enabled = false;
@@ -870,11 +878,7 @@ namespace subs_check.win.gui
                             // 按操作系统架构选择发行包，而不是 GUI 进程的位数。
                             string architecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")
                                 ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
-                            string assetName = !Environment.Is64BitOperatingSystem
-                                ? "subs-check_Windows_i386.zip"
-                                : string.Equals(architecture, "ARM64", StringComparison.OrdinalIgnoreCase)
-                                    ? "subs-check_Windows_aarch64.zip"
-                                    : "subs-check_Windows_x86_64.zip";
+                            string assetName = GetWindowsCoreAssetName(Environment.Is64BitOperatingSystem, architecture);
                             string downloadUrl = null;
                             long expectedSize = 0;
                             string expectedDigest = null;
